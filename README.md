@@ -1,6 +1,6 @@
 # Tesla-Menu
 
-A WSL and Linux terminal menu for NVIDIA models. It starts a local proxy, shows a random Arabic reflection from a collection of 1,000, and finds working models with a small inference request.
+A WSL and Linux terminal menu for NVIDIA models. It starts a local proxy, shows a random English quote from a collection of 1,000, and finds working models with a small inference request.
 
 ## Install
 
@@ -15,6 +15,8 @@ Tesla-Menu
 ```
 
 Choose **Add NVIDIA API key** to save a key privately in the project's `.env`. The menu starts the proxy on `127.0.0.1:8080` and stops its own proxy when it exits. It can also connect to an already-running Tesla proxy on that port.
+
+Use the arrow keys or a number to highlight an action. Press Enter to select it, or Esc to exit.
 
 ## Commands
 

@@ -6,17 +6,21 @@ import json
 import os
 import subprocess
 import sys
+import termios
 import time
+import tty
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from getpass import getpass
 from random import choice
+from select import select
 from socket import create_connection
 
 import requests
 from rich import box
-from rich.console import Console
+from rich.console import Console, Group
+from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -25,10 +29,27 @@ from model_probes import has_inference_result, model_probe
 from tesla_config import ROOT, STATE_DIR, add_key, atomic_write
 
 console = Console()
-ACCENT = "bright_cyan"
+ACCENT = "#ff6887"
+WARM = "#ffb278"
+INK = "#fff5f7"
+MUTED = "#c2acb9"
+SURFACE = "#1b111a"
+SELECTION = "#4a2035"
+BORDER = "#7d435d"
 LATEST = STATE_DIR / "latest.json"
 DEFAULT_JOBS = 3
 HEADER = "Tesla-Menu"
+MENU_WIDTH = 82
+WORDMARK = (
+    "##### ##### ##### #.... .###.",
+    "..#.. #.... #.... #.... #...#",
+    "..#.. #.... #.... #.... #...#",
+    "..#.. ####. ##### #.... #####",
+    "..#.. #.... ....# #.... #...#",
+    "..#.. #.... ....# #.... #...#",
+    "..#.. ##### ##### ##### #...#",
+)
+GRADIENT = ("#ff456d", "#ff5672", "#ff6876", "#ff7c79", "#ff937a", "#ffa879", "#ffc080")
 
 
 def local_request(method, port, path, **kwargs):
@@ -299,14 +320,29 @@ def run_action(action):
 
 
 def show_banner():
-    quote = choice((ROOT / "quotes-ar.txt").read_text(encoding="utf-8").splitlines())
-    console.print(Panel(Text.assemble((HEADER, "bold bright_cyan"), "\n\n", (quote, "italic white")),
-                        border_style=ACCENT, padding=(1, 2), width=min(console.width, 76)))
+    quote = choice((ROOT / "quotes-en.txt").read_text(encoding="utf-8").splitlines())
+    width = min(console.width, MENU_WIDTH)
+    title = Text.assemble((HEADER, f"bold {INK}"))
+    if width >= 50:
+        title.append("  /  NVIDIA MODEL CHECKER", style=MUTED)
+    reflection = Text.assemble(("“", f"bold {WARM}"), (quote, f"italic {INK}"), ("”", f"bold {WARM}"))
+    if width >= 36:
+        scale = 2 if width >= 64 else 1
+        logo = Text()
+        for row, color in zip(WORDMARK, GRADIENT):
+            pixels = row.replace(".", " ").replace("#", "█").ljust(29)
+            logo.append("".join(pixel * scale for pixel in pixels).rstrip() + "\n", style=color)
+        body = Group(logo, title, Text(), reflection)
+    else:
+        body = Group(title, Text(), reflection)
+    console.print(Panel(body, box=box.ROUNDED, width=width, padding=(1, 2),
+                        style=f"{INK} on {SURFACE}", border_style=BORDER))
 
 
 def proxy_status(service):
     status = service.start()
-    console.print(Text(f"Proxy {status.lower()}  ·  {service.url}", style="bright_green"))
+    console.print(Text.assemble(("  ● ", "bright_green"), (f"Proxy {status.lower()}", f"bold {INK}"),
+                                ("  " + service.url, MUTED)))
 
 
 def toggle_proxy(service):
@@ -317,28 +353,91 @@ def toggle_proxy(service):
         proxy_status(service)
 
 
+def action_panel(actions, selected=None):
+    width = min(console.width, MENU_WIDTH)
+    table = Table.grid(expand=True, padding=(0, 1))
+    table.add_column(width=4, no_wrap=True)
+    table.add_column(width=23 if width >= 68 else None, overflow="fold")
+    if width >= 68:
+        table.add_column()
+    for index, (key, label, detail, _) in enumerate(actions):
+        active = index == selected
+        marker = "›" if active else " "
+        row = [Text(f"{marker} {key}", style=f"bold {ACCENT}" if active else MUTED),
+               Text(label, style=f"bold {INK}" if active else INK)]
+        if width >= 68:
+            row.append(Text(detail, style=MUTED))
+        table.add_row(*row, style=f"on {SELECTION}" if active else "")
+    return Panel(table, box=box.ROUNDED, width=width, padding=(1, 1),
+                 style=f"{INK} on {SURFACE}", border_style=BORDER)
+
+
+def read_menu_key(fd):
+    key = os.read(fd, 1)
+    if key == b"\x1b" and select([fd], [], [], 0.05)[0]:
+        prefix = os.read(fd, 1)
+        if prefix in {b"[", b"O"} and select([fd], [], [], 0.05)[0]:
+            return key + prefix + os.read(fd, 1)
+        return None
+    return key
+
+
+def choose_action(actions, selected):
+    if not console.is_interactive or os.environ.get("TERM") == "dumb":
+        console.print(action_panel(actions))
+        return console.input(f"[bold {ACCENT}]{HEADER} › [/]").strip()
+
+    fd = sys.stdin.fileno()
+    previous = termios.tcgetattr(fd)
+    keys = {key.encode(): index for index, (key, *_) in enumerate(actions)}
+    hint = Text("  ↑ ↓ Move   Enter Select   0–6 Jump   Esc Exit", style=MUTED)
+    try:
+        tty.setcbreak(fd, termios.TCSANOW)
+        with Live(Group(action_panel(actions, selected), hint), console=console,
+                  auto_refresh=False, transient=True, vertical_overflow="visible") as live:
+            while True:
+                key = read_menu_key(fd)
+                if key in {b"", b"\x04", b"\x1b"}:
+                    return "0"
+                if key in {b"\r", b"\n"}:
+                    return actions[selected][0]
+                if key in {b"\x1b[A", b"\x1bOA"}:
+                    selected = (selected - 1) % len(actions)
+                elif key in {b"\x1b[B", b"\x1bOB"}:
+                    selected = (selected + 1) % len(actions)
+                elif key in keys:
+                    selected = keys[key]
+                else:
+                    continue
+                live.update(Group(action_panel(actions, selected), hint), refresh=True)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, previous)
+
+
 def menu(service, query, jobs):
     show_banner()
     run_action(lambda: proxy_status(service))
-    actions = {
-        "1": ("Scan for working models", lambda: scan(
-            service, console.input("Filter by model name [all] > ").strip() or query, jobs)),
-        "2": ("Show saved HTTP 200 models", last),
-        "3": ("Show full scan details", lambda: last(True)),
-        "4": ("Browse model catalog", lambda: show_catalog(service, query)),
-        "5": ("Start or stop proxy", lambda: toggle_proxy(service)),
-        "6": ("Add NVIDIA API key", save_key),
-    }
+    actions = (
+        ("1", "Scan models", "Check live inference for HTTP 200", lambda: scan(
+            service, console.input("Model filter [all] › ").strip() or query, jobs)),
+        ("2", "Working models", "Open the last list, fastest first", last),
+        ("3", "Scan details", "See every response and timing", lambda: last(True)),
+        ("4", "Browse catalog", "List NVIDIA models without inference", lambda: show_catalog(service, query)),
+        ("5", "Proxy controls", "Start or stop the local proxy", lambda: toggle_proxy(service)),
+        ("6", "Add NVIDIA key", "Save a key to your local configuration", save_key),
+        ("0", "Exit", "Close the menu", None),
+    )
+    selected = 0
     while True:
         console.print()
-        for key, (label, _) in actions.items():
-            console.print(Text.assemble((f"{key}  ", ACCENT), label))
-        console.print("0  Exit", style="dim")
-        selected = console.input(f"[bold {ACCENT}]{HEADER} > [/]").strip()
-        if selected == "0":
+        command = choose_action(actions, selected)
+        if command == "0":
             return 0
-        if selected in actions:
-            run_action(actions[selected][1])
+        if command in "123456" and len(command) == 1:
+            selected = int(command) - 1
+            _, label, _, action = actions[selected]
+            console.print(Text.assemble(("› ", ACCENT), (label, f"bold {INK}")))
+            run_action(action)
         else:
             console.print("Choose a number from 0 to 6.", style="yellow")
 
