@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import termios
@@ -13,6 +14,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from getpass import getpass
+from pathlib import Path
 from random import choice
 from select import select
 from socket import create_connection
@@ -72,9 +74,12 @@ class ProxySession:
     def owned(self):
         return self.child is not None and self.child.poll() is None
 
+    @property
+    def script(self):
+        return Path(os.environ.get("TESLA_PROXY_SCRIPT") or ROOT / "proxy.py")
+
     def command(self):
-        script = os.environ.get("TESLA_PROXY_SCRIPT") or ROOT / "proxy.py"
-        return [sys.executable, str(script), "--port", str(self.port)]
+        return [sys.executable, str(self.script), "--port", str(self.port)]
 
     def healthy(self):
         try:
@@ -353,6 +358,17 @@ def toggle_proxy(service):
         proxy_status(service)
 
 
+def follow_proxy_logs(service):
+    log = service.script.resolve().parent / "logs" / "requests.jsonl"
+    console.print(Text(f"Following {log}", style=ACCENT), highlight=False)
+    console.print("Ctrl+C stops the log view.", style=MUTED)
+    try:
+        status = subprocess.call(["tail", "-n", "20", "-F", "--", str(log)])
+    except KeyboardInterrupt:
+        return 130
+    return 130 if status == -signal.SIGINT else status
+
+
 def action_panel(actions, selected=None):
     width = min(console.width, MENU_WIDTH)
     table = Table.grid(expand=True, padding=(0, 1))
@@ -390,7 +406,7 @@ def choose_action(actions, selected):
     fd = sys.stdin.fileno()
     previous = termios.tcgetattr(fd)
     keys = {key.encode(): index for index, (key, *_) in enumerate(actions)}
-    hint = Text("  ↑ ↓ Move   Enter Select   0–6 Jump   Esc Exit", style=MUTED)
+    hint = Text("  ↑ ↓ Move   Enter Select   0–7 Jump   Esc Exit", style=MUTED)
     try:
         tty.setcbreak(fd, termios.TCSANOW)
         with Live(Group(action_panel(actions, selected), hint), console=console,
@@ -425,26 +441,28 @@ def menu(service, query, jobs):
         ("4", "Browse catalog", "List NVIDIA models without inference", lambda: show_catalog(service, query)),
         ("5", "Proxy controls", "Start or stop the local proxy", lambda: toggle_proxy(service)),
         ("6", "Add NVIDIA key", "Save a key to your local configuration", save_key),
+        ("7", "Live proxy logs", "Follow requests as they happen", lambda: follow_proxy_logs(service)),
         ("0", "Exit", "Close the menu", None),
     )
+    indices = {key: index for index, (key, *_) in enumerate(actions)}
     selected = 0
     while True:
         console.print()
         command = choose_action(actions, selected)
         if command == "0":
             return 0
-        if command in "123456" and len(command) == 1:
-            selected = int(command) - 1
+        if command in indices:
+            selected = indices[command]
             _, label, _, action = actions[selected]
             console.print(Text.assemble(("› ", ACCENT), (label, f"bold {INK}")))
             run_action(action)
         else:
-            console.print("Choose a number from 0 to 6.", style="yellow")
+            console.print("Choose a number from 0 to 7.", style="yellow")
 
 
 def main():
     parser = argparse.ArgumentParser(prog=HEADER, description="NVIDIA model checker and loopback proxy")
-    parser.add_argument("command", nargs="?", choices=("scan", "last", "catalog", "serve", "add-key"))
+    parser.add_argument("command", nargs="?", choices=("scan", "last", "catalog", "serve", "add-key", "logs"))
     parser.add_argument("--filter", default="", help="match part of a model ID")
     parser.add_argument("--port", type=int, default=8080, help="local proxy port (default 8080)")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=DEFAULT_JOBS,
@@ -460,6 +478,7 @@ def main():
         "catalog": lambda: show_catalog(service, args.filter),
         "serve": lambda: subprocess.call(service.command()),
         "add-key": save_key,
+        "logs": lambda: follow_proxy_logs(service),
     }
     try:
         if args.command:
