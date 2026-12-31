@@ -12,7 +12,7 @@ sudo apt install -y git python3 python3-venv
 ```
 
 ```bash
-git clone https://github.com/amjad12sa/Tesla-Menu.git
+git clone https://github.com/amjadsarahnax64/Tesla-Menu.git
 cd Tesla-Menu
 bash install.sh
 source ~/.bashrc
