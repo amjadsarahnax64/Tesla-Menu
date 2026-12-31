@@ -4,7 +4,12 @@ A WSL and Linux terminal menu for NVIDIA models. It starts a local proxy, shows 
 
 ## Install
 
-Use Bash and Python 3.10 or newer with the `venv` module.
+Use Bash, Git, and Python 3.10 or newer with the `venv` module. In Ubuntu, including Ubuntu on WSL, install any missing prerequisites first.
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv
+```
 
 ```bash
 git clone https://github.com/amjad12sa/Tesla-Menu.git
@@ -14,7 +19,9 @@ source ~/.bashrc
 Tesla-Menu
 ```
 
-Choose **Add NVIDIA API key** to save a key privately in the project's `.env`. The menu starts the proxy on `127.0.0.1:8080` and stops its own proxy when it exits. It can also connect to an already-running Tesla proxy on that port.
+Use your own NVIDIA API key from [NVIDIA Build](https://build.nvidia.com/). Choose **Add NVIDIA key** in the menu to save it privately in the project's `.env`, then choose **Scan models**. The installer saves the `Tesla-Menu` alias in `~/.bashrc` so it works from any directory in new Bash sessions.
+
+The menu starts the proxy on `127.0.0.1:8080` and stops its own proxy when it exits. It can also connect to an already-running Tesla proxy on that port.
 
 Use the arrow keys or a number to highlight an action. Press Enter to select it, or Esc to exit.
 
