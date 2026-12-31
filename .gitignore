@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.env-*
+.tesla/
+logs/
+working_models.txt
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.bak

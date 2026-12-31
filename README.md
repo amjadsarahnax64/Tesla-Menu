@@ -1,0 +1,44 @@
+# Tesla-Menu
+
+A WSL and Linux terminal menu for NVIDIA models. It starts a local proxy, shows a random Arabic reflection from a collection of 1,000, and finds working models with a small inference request.
+
+## Install
+
+Use Bash and Python 3.10 or newer with the `venv` module.
+
+```bash
+git clone https://github.com/amjad12sa/Tesla-Menu.git
+cd Tesla-Menu
+bash install.sh
+source ~/.bashrc
+Tesla-Menu
+```
+
+Choose **Add NVIDIA API key** to save a key privately in the project's `.env`. The menu starts the proxy on `127.0.0.1:8080` and stops its own proxy when it exits. It can also connect to an already-running Tesla proxy on that port.
+
+## Commands
+
+```bash
+Tesla-Menu scan
+Tesla-Menu scan --filter embed
+Tesla-Menu scan --jobs 1 --all
+Tesla-Menu last
+Tesla-Menu last --all
+Tesla-Menu catalog
+Tesla-Menu serve --port 8081
+```
+
+**Scan** makes real inference requests using your NVIDIA credentials. It checks up to three models at a time by default and pauses when NVIDIA sends HTTP 429. Working models return HTTP 200 with a valid result and appear in order of measured response time. The full report includes unsuccessful and unsupported models. **Catalog** lists the advertised models without calling inference. Reports are stored locally in `.tesla/latest.json`.
+
+**Serve** keeps the proxy in the foreground for other local clients. Use `http://127.0.0.1:8080/v1` as the base URL when using the default port. The proxy listens on loopback and uses your configured NVIDIA API keys for inference.
+
+## Use an existing Tesla proxy installation
+
+Point the installer at your existing Python environment and configuration. It saves these paths in the Bash alias.
+
+```bash
+TESLA_MENU_PYTHON=~/proxy/.venv/bin/python \
+TESLA_ENV_FILE=~/proxy/.env \
+TESLA_PROXY_SCRIPT=~/proxy/proxy.py \
+  bash install.sh
+```
