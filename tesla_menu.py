@@ -603,9 +603,9 @@ def offer_update(updates):
     with console.status("Checking GitHub…", spinner_style=ACCENT):
         update = updates.result()
     if not update.available:
-        console.print(Text(f"Tesla-Menu is up to date ({update.installed[:7]}).", style="green"))
+        console.print(Text("You’re on the latest version.", style="green"))
         return
-    console.print(Text(f"Update available  {update.installed[:7]} → {update.latest[:7]}", style=WARM))
+    console.print(Text("An update is available.", style=WARM))
     prompt = Text("Install the update and restart? [Yes/No, default No] › ", style=ACCENT)
     while True:
         answer = console.input(prompt).strip().casefold()
