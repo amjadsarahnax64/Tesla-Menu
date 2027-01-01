@@ -31,6 +31,7 @@ from model_probes import (
     CHAT, CHAT_PROBE, CHAT_PROBE_TOKENS, KEY_SLOT_HEADER, VERIFY_HEADER,
     chat_text, has_inference_result, model_probe, parse_key_slot, verified_model,
 )
+from tesla_banner import render_banner
 from tesla_config import ROOT, STATE_DIR, add_key, atomic_write
 from tesla_update import background_check, install_update
 
@@ -48,16 +49,6 @@ CHAT_MAX_TOKENS = 2048
 HEADER = "Tesla-Menu"
 MENU_WIDTH = 82
 RESTART = object()
-WORDMARK = (
-    "##### ##### ##### #.... .###.",
-    "..#.. #.... #.... #.... #...#",
-    "..#.. #.... #.... #.... #...#",
-    "..#.. ####. ##### #.... #####",
-    "..#.. #.... ....# #.... #...#",
-    "..#.. #.... ....# #.... #...#",
-    "..#.. ##### ##### ##### #...#",
-)
-GRADIENT = ("#ff456d", "#ff5672", "#ff6876", "#ff7c79", "#ff937a", "#ffa879", "#ffc080")
 
 
 def local_request(method, port, path, **kwargs):
@@ -544,22 +535,8 @@ def run_action(action):
 
 def show_banner():
     quote = choice((ROOT / "quotes-en.txt").read_text(encoding="utf-8").splitlines())
-    width = min(console.width, MENU_WIDTH)
-    title = Text.assemble((HEADER, f"bold {INK}"))
-    if width >= 50:
-        title.append("  /  NVIDIA MODEL CHECKER", style=MUTED)
-    reflection = Text.assemble(("“", f"bold {WARM}"), (quote, f"italic {INK}"), ("”", f"bold {WARM}"))
-    if width >= 36:
-        scale = 2 if width >= 64 else 1
-        logo = Text()
-        for row, color in zip(WORDMARK, GRADIENT):
-            pixels = row.replace(".", " ").replace("#", "█").ljust(29)
-            logo.append("".join(pixel * scale for pixel in pixels).rstrip() + "\n", style=color)
-        body = Group(logo, title, Text(), reflection)
-    else:
-        body = Group(title, Text(), reflection)
-    console.print(Panel(body, box=box.ROUNDED, width=width, padding=(1, 2),
-                        style=f"{INK} on {SURFACE}", border_style=BORDER))
+    colored = console.color_system is not None and not console.no_color
+    console.print(render_banner(quote, min(console.width, MENU_WIDTH), colored))
 
 
 def proxy_status(service, verified=False):

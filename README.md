@@ -2,7 +2,7 @@
 
 A WSL and Linux terminal menu for NVIDIA models. It starts a local proxy, shows a random English quote from a collection of 1,000, verifies models with two inference requests, and lets you chat with verified models.
 
-![The Tesla-Menu terminal with its gradient TESLA banner and interactive menu](docs/tesla-menu.png)
+![The Tesla-Menu terminal with the red TESLA banner, cyan quote strip, and interactive menu](docs/tesla-menu.png)
 
 ## Install
 
