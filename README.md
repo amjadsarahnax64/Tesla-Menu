@@ -1,6 +1,6 @@
 # Tesla-Menu
 
-A WSL and Linux terminal menu for NVIDIA models. It starts a local proxy, shows a random English quote from a collection of 1,000, and finds working models with a small inference request.
+A WSL and Linux terminal menu for NVIDIA models. It starts a local proxy, shows a random English quote from a collection of 1,000, verifies models with two inference requests, and lets you chat with verified models.
 
 ![The Tesla-Menu terminal with its gradient TESLA banner and interactive menu](docs/tesla-menu.png)
 
@@ -26,22 +26,46 @@ The menu starts the proxy on `127.0.0.1:8080` and stops its own proxy when it ex
 
 Use the arrow keys or a number to highlight an action. Press Enter to select it, or Esc to exit.
 
-## Commands
+## Verify models with a 2/2 scan
+
+1. Choose **1 · Scan models**. Leave the filter blank to scan the full catalog.
+2. Choose **2 · Working models** to see only models that passed both checks.
+3. Choose **3 · Scan details** to see all outcomes, including failures and unsupported endpoints.
 
 ```bash
-Tesla-Menu scan
-Tesla-Menu scan --filter embed
-Tesla-Menu scan --jobs 1 --all
-Tesla-Menu last
-Tesla-Menu last --all
-Tesla-Menu catalog
-Tesla-Menu serve --port 8081
-Tesla-Menu logs
+Tesla-Menu scan --all         # Full scan with all results
+Tesla-Menu last               # Verified models from the last scan
+Tesla-Menu last --all         # Full saved report
+Tesla-Menu scan --filter embed --jobs 1
 ```
 
-**Scan** makes real inference requests using your NVIDIA credentials. It checks up to three models at a time by default and pauses when NVIDIA sends HTTP 429. Working models return HTTP 200 with a valid result and appear in order of measured response time. The full report includes unsuccessful and unsupported models. **Catalog** lists the advertised models without calling inference. Reports are stored locally in `.tesla/latest.json`.
+A model earns **2/2** only when both requests return HTTP 200 with usable inference results from the same NVIDIA key slot. A chat model must return visible text on both turns. Results describe the time of the scan and the key slot used. Run a new scan to replace an older report. Scan records live in `.tesla/latest.json`.
 
-**Serve** keeps the proxy in the foreground for other local clients. Use `http://127.0.0.1:8080/v1` as the base URL when using the default port. The proxy listens on loopback and uses your configured NVIDIA API keys for inference.
+A repeat scan reuses a model's verified key slot from the last report. To select a specific configured slot, pass `--key-slot N`. The scanner makes real inference calls, checks up to three models concurrently by default, and pauses on HTTP 429. Use `Tesla-Menu catalog` to list advertised models without running inference.
+
+## Chat with a verified model
+
+1. Run a scan, then choose **8 · Chat with a model** or run `Tesla-Menu chat`.
+2. Choose a model by number. The tool starts the local proxy if needed and rechecks the model on its verified key slot before opening the chat.
+3. Type a message. Each reply shows its HTTP status and response time.
+
+| Command | Action |
+| --- | --- |
+| `/test` | Check connectivity without changing the conversation |
+| `/clear` | Clear the current conversation |
+| `/back` | Return to the model picker |
+
+Conversations stay in memory for the session.
+
+## Connect another tool
+
+Run `Tesla-Menu serve` in a terminal to keep the proxy running for other local clients. The default OpenAI-compatible base URL is `http://127.0.0.1:8080/v1`. Use the URL shown by Serve if you choose a different port. If you already have an older Tesla proxy running, restart it to use verified routing.
+
+Use the exact verified model ID. The proxy uses the verified key slot for that model and endpoint. Run a new scan if that slot becomes unavailable.
+
+```bash
+python3 examples/proxy_summary.py --base-url http://127.0.0.1:8080/v1 --model MODEL_ID "Text to summarize"
+```
 
 ## Watch live proxy logs
 

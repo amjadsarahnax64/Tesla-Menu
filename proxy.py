@@ -2,19 +2,24 @@
 
 import argparse
 import json
+import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
 import requests
 from flask import Flask, Response, jsonify, request
 
-from model_probes import CHAT, INFERENCE_ROUTES
-from tesla_config import DEFAULT_MODEL, ENV_FILE, ROOT, config, key_entries
+from model_probes import (
+    CHAT, INFERENCE_ROUTES, KEY_SLOT_HEADER, VERIFY_HEADER, parse_key_slot, verified_model,
+)
+from tesla_config import DEFAULT_MODEL, ENV_FILE, ROOT, STATE_DIR, config, key_entries
 
 NVIDIA = "https://integrate.api.nvidia.com"
 REQUESTS_LOG = ROOT / "logs" / "requests.jsonl"
+MODEL_REPORT = Path(os.environ.get("TESLA_MODEL_REPORT") or STATE_DIR / "latest.json")
 RESPONSE_HEADERS = ("Content-Type", "Retry-After", "NVCF-REQID")
 
 
@@ -65,14 +70,29 @@ def wait_for_result(response, headers):
     return response
 
 
-def relay(upstream):
+def relay(upstream, slot):
     headers = {name: upstream.headers[name] for name in RESPONSE_HEADERS if name in upstream.headers}
+    headers[KEY_SLOT_HEADER] = str(slot)
     response = Response(upstream.iter_content(chunk_size=None), status=upstream.status_code, headers=headers)
     response.call_on_close(upstream.close)
     return response
 
 
-def create_app(env_path=ENV_FILE, log_path=REQUESTS_LOG):
+def verified_slot(report_path, model, route):
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+        rows = data["models"]
+        if isinstance(rows, list):
+            for row in rows:
+                if (isinstance(row, dict) and row.get("id") == model
+                        and row.get("route") == route and verified_model(row)):
+                    return row["key_slot"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def create_app(env_path=ENV_FILE, log_path=REQUESTS_LOG, report_path=MODEL_REPORT):
     app = Flask(__name__)
     lock = Lock()
     cursor = 0
@@ -80,7 +100,7 @@ def create_app(env_path=ENV_FILE, log_path=REQUESTS_LOG):
 
     @app.get("/healthz")
     def health():
-        return jsonify(service="Tesla", status="ok")
+        return jsonify(service="Tesla", status="ok"), 200, {VERIFY_HEADER: "1"}
 
     @app.get("/v1/models")
     @app.get("/v1/models/<path:model>")
@@ -138,14 +158,28 @@ def create_app(env_path=ENV_FILE, log_path=REQUESTS_LOG):
         if not keys:
             return jsonify(error={"message": "No NVIDIA API keys are configured."}), 503, {"X-Tesla-Config": "missing-keys"}
 
+        requested = request.headers.get(KEY_SLOT_HEADER)
+        slot = parse_key_slot(requested)
+        if requested is not None and slot is None:
+            return api_error("Provide a valid NVIDIA key slot.", 400)
+        if requested is None and request.headers.get(VERIFY_HEADER) != "1":
+            slot = verified_slot(report_path, model, request.path)
         with lock:
             rejected.intersection_update(keys)
-            active = [(key, slot) for key, slot in keys.items() if key not in rejected]
-            offset = cursor % len(active) if active else 0
-            cursor += 1
+            active = [(key, key_slot) for key, key_slot in keys.items() if key not in rejected]
+            if slot is None:
+                offset = cursor % len(active) if active else 0
+                cursor += 1
+                active = active[offset:] + active[:offset]
+            else:
+                active = [(key, key_slot) for key, key_slot in active if key_slot == slot]
+                if len(active) != 1:
+                    return jsonify(error={"message": "The selected key slot is unavailable."}), 409, {
+                        "X-Tesla-Config": "key-slot-unavailable",
+                    }
         wait = request.headers.get("X-Tesla-Wait") == "1" and not payload.get("stream")
 
-        for key, slot in active[offset:] + active[:offset]:
+        for key, slot in active:
             started = time.monotonic()
             headers = {"Authorization": f"Bearer {key}"}
             try:
@@ -167,7 +201,7 @@ def create_app(env_path=ENV_FILE, log_path=REQUESTS_LOG):
                 return api_error("Could not connect to NVIDIA inference.", 502)
 
             record(model, slot, upstream.status_code, started)
-            return relay(upstream)
+            return relay(upstream, slot)
 
         return api_error("NVIDIA rejected the configured API keys.", 401)
 

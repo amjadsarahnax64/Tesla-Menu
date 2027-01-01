@@ -1,8 +1,21 @@
 """Minimal inference requests and response checks used by Tesla scans."""
 
+import math
 import re
 
 CHAT = "/v1/chat/completions"
+KEY_SLOT_HEADER = "X-Tesla-Key-Slot"
+VERIFY_HEADER = "X-Tesla-Verification"
+CHAT_PROBE = "Reply with OK."
+CHAT_PROBE_TOKENS = 512
+
+
+def parse_key_slot(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 10:
+        slot = int(value)
+        if slot > 0:
+            return slot
+    return None
 EMBED = "/v1/embeddings"
 COMPLETE = "/v1/completions"
 DECISIONS = "/v1/decisions"
@@ -41,20 +54,54 @@ def model_probe(item):
             "check": {"type": "noul", "instructions": "Does the sample say OK?"},
         })
     else:
-        payload.update(messages=[{"role": "user", "content": "Reply with OK."}], max_tokens=32, stream=False)
+        payload.update(messages=[{"role": "user", "content": CHAT_PROBE}],
+                       max_tokens=CHAT_PROBE_TOKENS, stream=False)
     return route, payload
+
+
+def verified_model(row):
+    return (row.get("status") == "ONLINE" and row.get("http") == 200 and row.get("checks") == 2
+            and type(row.get("key_slot")) is int and row["key_slot"] > 0)
+
+
+def visible_text(content):
+    if not isinstance(content, str):
+        return ""
+    return "".join(ch for ch in content if ch in "\n\t" or 32 <= ord(ch) < 127 or ord(ch) >= 160).strip()
+
+
+def chat_text(data):
+    if not isinstance(data, dict) or data.get("error"):
+        return ""
+    choices = data.get("choices")
+    if isinstance(choices, list):
+        for choice in choices:
+            message = choice.get("message") if isinstance(choice, dict) else None
+            if isinstance(message, dict):
+                content = visible_text(message.get("content"))
+                if content:
+                    return content
+    return ""
 
 
 def has_inference_result(route, data):
     if not isinstance(data, dict) or data.get("error"):
         return False
+    if route == CHAT:
+        return bool(chat_text(data))
     if route == EMBED:
         rows = data.get("data")
         return isinstance(rows, list) and any(
-            isinstance(row, dict) and row.get("embedding") for row in rows
+            isinstance(vector := row.get("embedding"), list) and vector and all(
+                type(value) is int or isinstance(value, float) and math.isfinite(value)
+                for value in vector
+            )
+            for row in rows if isinstance(row, dict)
         )
     if route in {DECISIONS, SYSTEMONE}:
         answers = data.get("answers")
-        return isinstance(answers, dict) and isinstance(answers.get("check"), dict)
+        return isinstance(answers, dict) and isinstance(answers.get("check"), dict) and bool(answers["check"])
     choices = data.get("choices")
-    return isinstance(choices, list) and any(isinstance(choice, dict) and choice for choice in choices)
+    return isinstance(choices, list) and any(
+        isinstance(choice, dict) and visible_text(choice.get("text")) for choice in choices
+    )
