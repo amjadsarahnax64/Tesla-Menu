@@ -10,7 +10,6 @@ Use Bash, Git, and Python 3.10 or newer with the `venv` module. In Ubuntu, inclu
 
 ```bash
 sudo apt update
-sudo apt install -y git python3 python3-venv
 ```
 
 ```bash
