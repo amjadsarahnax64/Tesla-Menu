@@ -75,6 +75,40 @@ Use the exact verified model ID. The proxy uses the verified key slot for that m
 python3 examples/proxy_summary.py --base-url http://127.0.0.1:8080/v1 --model MODEL_ID "Text to summarize"
 ```
 
+### Hermes Agent
+
+Run Hermes and Tesla-Menu in the same WSL distro or on the same Linux host. In Tesla-Menu, add your NVIDIA key, run a scan, and pick a verified chat model from the output of `Tesla-Menu last`.
+
+Start the proxy and leave it running in its terminal.
+
+```bash
+Tesla-Menu serve
+```
+
+In a second terminal, run `hermes model`, select **Custom endpoint**, and enter these settings.
+
+| Setting | Example |
+| --- | --- |
+| Base URL | `http://127.0.0.1:8080/v1` |
+| API mode, if prompted | **Chat Completions** |
+| Model ID | `poolside/laguna-xs-2.1`, or the exact ID of your verified model |
+| API key | `local` |
+
+Start a session with `hermes chat` and try a short prompt such as `Reply with OK.`. Replace `8080` if you started Tesla-Menu on a different port. The `local` value is a placeholder for Hermes. Tesla-Menu uses the NVIDIA key from its own configuration.
+
+For manual setup, merge these settings into the `model` section of your Hermes `config.yaml`. The context length shown is specific to Laguna XS 2.1. Use your model's supported context length if you choose another model.
+
+```yaml
+model:
+  provider: custom
+  default: poolside/laguna-xs-2.1
+  base_url: http://127.0.0.1:8080/v1
+  api_key: "local"
+  context_length: 262144
+```
+
+[Hermes custom endpoint documentation](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/integrations/providers.md#custom--self-hosted-llm-providers) · [Laguna XS 2.1 model card](https://build.nvidia.com/poolside/laguna-xs-2.1/modelcard)
+
 ## Watch live proxy logs
 
 Choose **7 · Live proxy logs** in the menu, or run `Tesla-Menu logs` in a second terminal while the proxy is serving. The viewer shows the latest 20 entries from the proxy's `logs/requests.jsonl` and follows new entries, including when the file is replaced. Each record shows the model, upstream status, elapsed time, and key slot. Press Ctrl+C to close the viewer. If opened from the menu, this brings you back to the menu while the proxy keeps running.
