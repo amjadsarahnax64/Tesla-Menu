@@ -535,8 +535,7 @@ def run_action(action):
 
 def show_banner():
     quote = choice((ROOT / "quotes-en.txt").read_text(encoding="utf-8").splitlines())
-    colored = console.color_system is not None and not console.no_color
-    console.print(render_banner(quote, min(console.width, MENU_WIDTH), colored))
+    console.print(render_banner(quote, min(console.width, MENU_WIDTH)))
 
 
 def proxy_status(service, verified=False):
