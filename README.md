@@ -26,6 +26,14 @@ The menu starts the proxy on `127.0.0.1:8080` and stops its own proxy when it ex
 
 Use the arrow keys or a number to highlight an action. Press Enter to select it, or Esc to exit.
 
+## Update Tesla-Menu
+
+The menu checks GitHub in the background when it opens. A **!** next to **9 · Update Tesla-Menu** means a new commit is available. Select that option and choose **Yes** to download and install it. Select **No** to keep the current version. After a successful update, the menu restarts.
+
+If your installed menu has no update option yet, run `git pull --ff-only` from its project directory once.
+
+The updater uses a fast-forward on the official Git clone's main branch. Commit or stash local changes before updating. If a release changes Python dependencies, rerun the installer to refresh them. Update a separately configured proxy in its own installation.
+
 ## Verify models with a 2/2 scan
 
 1. Choose **1 · Scan models**. Leave the filter blank to scan the full catalog.

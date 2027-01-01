@@ -32,6 +32,7 @@ from model_probes import (
     chat_text, has_inference_result, model_probe, parse_key_slot, verified_model,
 )
 from tesla_config import ROOT, STATE_DIR, add_key, atomic_write
+from tesla_update import background_check, install_update
 
 console = Console()
 ACCENT = "#ff6887"
@@ -46,6 +47,7 @@ DEFAULT_JOBS = 3
 CHAT_MAX_TOKENS = 2048
 HEADER = "Tesla-Menu"
 MENU_WIDTH = 82
+RESTART = object()
 WORDMARK = (
     "##### ##### ##### #.... .###.",
     "..#.. #.... #.... #.... #...#",
@@ -585,7 +587,40 @@ def follow_proxy_logs(service):
     return 130 if status == -signal.SIGINT else status
 
 
-def action_panel(actions, selected=None):
+def update_status(updates):
+    if updates is None:
+        return "", None
+    if not updates.done():
+        return "Checking GitHub…", None
+    if updates.exception() is not None:
+        return "Check GitHub again", None
+    if updates.result().available:
+        return "Install the available update", "!"
+    return "Check GitHub for a new version", None
+
+
+def offer_update(updates):
+    with console.status("Checking GitHub…", spinner_style=ACCENT):
+        update = updates.result()
+    if not update.available:
+        console.print(Text(f"Tesla-Menu is up to date ({update.installed[:7]}).", style="green"))
+        return
+    console.print(Text(f"Update available  {update.installed[:7]} → {update.latest[:7]}", style=WARM))
+    prompt = Text("Install the update and restart? [Yes/No, default No] › ", style=ACCENT)
+    while True:
+        answer = console.input(prompt).strip().casefold()
+        if answer in {"", "n", "no"}:
+            return
+        if answer in {"y", "yes"}:
+            break
+        console.print("Choose Yes or No.", style="yellow")
+    with console.status("Installing the approved update…", spinner_style=ACCENT):
+        install_update(ROOT, update)
+    console.print(Text("Update installed. Restarting Tesla-Menu…", style="green"))
+    return RESTART
+
+
+def action_panel(actions, selected=None, updates=None):
     width = min(console.width, MENU_WIDTH)
     table = Table.grid(expand=True, padding=(0, 1))
     table.add_column(width=4, no_wrap=True)
@@ -595,8 +630,13 @@ def action_panel(actions, selected=None):
     for index, (key, label, detail, _) in enumerate(actions):
         active = index == selected
         marker = "›" if active else " "
-        row = [Text(f"{marker} {key}", style=f"bold {ACCENT}" if active else MUTED),
-               Text(label, style=f"bold {INK}" if active else INK)]
+        text = Text(label, style=f"bold {INK}" if active else INK)
+        if key == "9":
+            status, badge = update_status(updates)
+            detail = status or detail
+            if badge:
+                text = Text.assemble((badge + " ", f"bold {WARM}"), text)
+        row = [Text(f"{marker} {key}", style=f"bold {ACCENT}" if active else MUTED), text]
         if width >= 68:
             row.append(Text(detail, style=MUTED))
         table.add_row(*row, style=f"on {SELECTION}" if active else "")
@@ -614,20 +654,28 @@ def read_menu_key(fd):
     return key
 
 
-def choose_action(actions, selected):
+def choose_action(actions, selected, updates=None):
     if not console.is_interactive or os.environ.get("TERM") == "dumb":
-        console.print(action_panel(actions))
+        console.print(action_panel(actions, updates=updates))
         return console.input(f"[bold {ACCENT}]{HEADER} › [/]").strip()
 
     fd = sys.stdin.fileno()
     previous = termios.tcgetattr(fd)
     keys = {key.encode(): index for index, (key, *_) in enumerate(actions)}
-    hint = Text("  ↑ ↓ Move   Enter Select   0–8 Jump   Esc Exit", style=MUTED)
+    hint = Text("  ↑ ↓ Move   Enter Select   0–9 Jump   Esc Exit", style=MUTED)
+    checked = updates is None or updates.done()
     try:
         tty.setcbreak(fd, termios.TCSANOW)
-        with Live(Group(action_panel(actions, selected), hint), console=console,
+        with Live(Group(action_panel(actions, selected, updates), hint), console=console,
                   auto_refresh=False, transient=True, vertical_overflow="visible") as live:
             while True:
+                if not checked:
+                    readable = select([fd], [], [], 0.15)[0]
+                    if updates.done():
+                        checked = True
+                        live.update(Group(action_panel(actions, selected, updates), hint), refresh=True)
+                    if not readable:
+                        continue
                 key = read_menu_key(fd)
                 if key in {b"", b"\x04", b"\x1b"}:
                     return "0"
@@ -641,12 +689,13 @@ def choose_action(actions, selected):
                     selected = keys[key]
                 else:
                     continue
-                live.update(Group(action_panel(actions, selected), hint), refresh=True)
+                live.update(Group(action_panel(actions, selected, updates), hint), refresh=True)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, previous)
 
 
 def menu(service, query, jobs):
+    updates = background_check(ROOT)
     show_banner()
     run_action(lambda: proxy_status(service))
     actions = (
@@ -659,22 +708,32 @@ def menu(service, query, jobs):
         ("6", "Add NVIDIA key", "Save a key to your local configuration", save_key),
         ("7", "Live proxy logs", "Follow requests as they happen", lambda: follow_proxy_logs(service)),
         ("8", "Chat with a model", "Test and chat with working models", lambda: chat(service)),
+        ("9", "Update Tesla-Menu", "Check GitHub for a new version", None),
         ("0", "Exit", "Close the menu", None),
     )
     indices = {key: index for index, (key, *_) in enumerate(actions)}
     selected = 0
     while True:
         console.print()
-        command = choose_action(actions, selected)
+        command = choose_action(actions, selected, updates)
         if command == "0":
             return 0
-        if command in indices:
+        if command == "9":
+            selected = indices[command]
+            try:
+                if updates.done() and (updates.exception() is not None or not updates.result().available):
+                    updates = background_check(ROOT)
+                if run_action(lambda: offer_update(updates)) is RESTART:
+                    return RESTART
+            except (KeyboardInterrupt, EOFError):
+                console.print()
+        elif command in indices:
             selected = indices[command]
             _, label, _, action = actions[selected]
             console.print(Text.assemble(("› ", ACCENT), (label, f"bold {INK}")))
             run_action(action)
         else:
-            console.print("Choose a number from 0 to 8.", style="yellow")
+            console.print("Choose a number from 0 to 9.", style="yellow")
 
 
 def main():
@@ -708,14 +767,17 @@ def main():
     try:
         if args.command:
             return run_action(actions[args.command])
-        if sys.stdin.isatty():
-            return menu(service, args.filter, args.jobs)
-        parser.print_help()
-        return 0
+        if not sys.stdin.isatty():
+            parser.print_help()
+            return 0
+        result = menu(service, args.filter, args.jobs)
+        if result is not RESTART:
+            return result
     except (KeyboardInterrupt, EOFError):
         return 130
     finally:
         service.stop()
+    return run_action(lambda: os.execv(sys.executable, [sys.executable, sys.argv[0], *sys.argv[1:]]))
 
 
 if __name__ == "__main__":
